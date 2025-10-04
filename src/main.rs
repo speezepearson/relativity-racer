@@ -241,18 +241,64 @@ fn update_camera(
 
 fn update_field_clock_hands(
     player_query: Query<&Player>,
-    field_query: Query<(&FieldElement, &Children)>,
-    mut long_hand_query: Query<&mut Transform, (With<ClockLongHand>, Without<ClockShortHand>)>,
-    mut short_hand_query: Query<&mut Transform, With<ClockShortHand>>,
+    mut field_query: Query<
+        (&FieldElement, &Children, &mut Transform),
+        (Without<ClockLongHand>, Without<ClockShortHand>),
+    >,
+    mut long_hand_query: Query<
+        &mut Transform,
+        (
+            With<ClockLongHand>,
+            Without<ClockShortHand>,
+            Without<FieldElement>,
+        ),
+    >,
+    mut short_hand_query: Query<
+        &mut Transform,
+        (
+            With<ClockShortHand>,
+            Without<ClockLongHand>,
+            Without<FieldElement>,
+        ),
+    >,
 ) {
     let player = player_query.single();
     let player_event = Event::new(player.time, player.position.x, player.position.y);
+    let player_gamma = physics::gamma(&player.velocity);
+    // println!(
+    //     "v = {}, player_gamma: {}",
+    //     player.velocity.norm(),
+    //     player_gamma
+    // );
 
-    for (field_element, children) in field_query.iter() {
+    for (field_element, children, mut clock_transform) in field_query.iter_mut() {
         let event_on_lightcone = field_element
             .trajectory
             .interpolate_on_past_lightcone(&player_event);
         let time = event_on_lightcone.t;
+
+        // Apply length contraction
+        let displacement = event_on_lightcone.r - player.position;
+
+        let contracted_displacement =
+            match (displacement.as_nonzero(), player.velocity.as_nonzero()) {
+                (None, _) => displacement,
+                (Some(_), None) => displacement,
+                (Some(displacement), Some(v_nonzero)) => {
+                    // if field_element.trajectory.first().r.x == 0.0
+                    //     && field_element.trajectory.first().r.y == 0.0
+                    // {
+                    //     println!("displacement: {:?}", displacement);
+                    // }
+                    let (par, perp) = displacement.parperp(&v_nonzero);
+                    par / player_gamma + perp
+                }
+            };
+
+        let contracted_pos = player.position + contracted_displacement;
+
+        clock_transform.translation.y = contracted_pos.y as f32 * PX_PER_DIST_UNIT;
+        clock_transform.translation.x = contracted_pos.x as f32 * PX_PER_DIST_UNIT;
 
         // Long hand: one rotation per 10 time units
         let long_angle = (time / 10.0 * std::f64::consts::TAU) as f32;
