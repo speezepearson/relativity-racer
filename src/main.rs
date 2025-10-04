@@ -42,7 +42,7 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_systems(Startup, setup)
-        .add_systems(Update, (move_player, update_field_clock_hands))
+        .add_systems(Update, (move_player, update_camera, update_field_clock_hands).chain())
         .run();
 }
 
@@ -207,6 +207,17 @@ fn move_player(
 
     transform.translation.x = player.position.x as f32 * PX_PER_DIST_UNIT;
     transform.translation.y = player.position.y as f32 * PX_PER_DIST_UNIT;
+}
+
+fn update_camera(
+    player_query: Query<&Transform, With<Player>>,
+    mut camera_query: Query<&mut Transform, (With<Camera>, Without<Player>)>,
+) {
+    let player_transform = player_query.single();
+    let mut camera_transform = camera_query.single_mut();
+
+    camera_transform.translation.x = player_transform.translation.x;
+    camera_transform.translation.y = player_transform.translation.y;
 }
 
 fn update_field_clock_hands(
