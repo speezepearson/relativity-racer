@@ -567,18 +567,32 @@ mod tests {
 
 use bevy::prelude::*;
 
-const PX_PER_DIST_UNIT: f32 = 20.0;
+const PX_PER_DIST_UNIT: f32 = 60.0;
 const SEC_PER_TIME_UNIT: f32 = 1.0;
 const PLAYER_SPEED: f64 = 0.7;
 
 #[derive(Component)]
-struct Player;
+struct Player {
+    position: Point,
+    time: f64,
+}
+
+#[derive(Component)]
+struct FieldElement {
+    trajectory: Trajectory,
+}
+
+#[derive(Component)]
+struct ClockLongHand;
+
+#[derive(Component)]
+struct ClockShortHand;
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_systems(Startup, setup)
-        .add_systems(Update, move_player)
+        .add_systems(Update, (move_player, update_field_clock_hands))
         .run();
 }
 
@@ -595,27 +609,85 @@ fn setup(
         })
         .collect::<Vec<_>>();
 
-    let circle_mesh = meshes.add(Circle::new(1.0));
-    let blue_material = materials.add(Color::srgb(0.2, 0.4, 0.8));
+    // Create clock hand meshes with pivot at the base (not center)
+    let long_hand_length = PX_PER_DIST_UNIT / 3.0;
+    let short_hand_length = PX_PER_DIST_UNIT / 5.0;
+    let hand_width = PX_PER_DIST_UNIT / 30.0;
 
-    for trajectory in &field {
-        let pos = trajectory.first().r;
-        commands.spawn(ColorMesh2dBundle {
-            mesh: circle_mesh.clone().into(),
-            material: blue_material.clone(),
-            transform: Transform::from_xyz(
-                pos.x as f32 * PX_PER_DIST_UNIT,
-                pos.y as f32 * PX_PER_DIST_UNIT,
-                0.0,
-            )
-            .with_scale(Vec3::splat(5.0)),
-            ..default()
-        });
+    // Create rectangle mesh with pivot at bottom instead of center
+    fn create_hand_mesh(width: f32, height: f32) -> Mesh {
+        let hw = width / 2.0;
+        Mesh::new(
+            bevy::render::mesh::PrimitiveTopology::TriangleList,
+            bevy::render::render_asset::RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![
+                [-hw, 0.0, 0.0],    // bottom left
+                [hw, 0.0, 0.0],     // bottom right
+                [hw, height, 0.0],  // top right
+                [-hw, height, 0.0], // top left
+            ],
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4])
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_UV_0,
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .with_inserted_indices(bevy::render::mesh::Indices::U32(vec![0, 1, 2, 0, 2, 3]))
     }
 
+    let long_hand_mesh = meshes.add(create_hand_mesh(hand_width, long_hand_length));
+    let short_hand_mesh = meshes.add(create_hand_mesh(hand_width, short_hand_length));
+    let hand_material = materials.add(Color::srgb(0.9, 0.9, 0.9));
+
+    for trajectory in field {
+        let pos = trajectory.first().r;
+        let clock_pos = Vec3::new(
+            pos.x as f32 * PX_PER_DIST_UNIT,
+            pos.y as f32 * PX_PER_DIST_UNIT,
+            0.0,
+        );
+
+        commands
+            .spawn((
+                FieldElement { trajectory },
+                SpatialBundle {
+                    transform: Transform::from_translation(clock_pos),
+                    ..default()
+                },
+            ))
+            .with_children(|parent| {
+                parent.spawn((
+                    ClockLongHand,
+                    ColorMesh2dBundle {
+                        mesh: long_hand_mesh.clone().into(),
+                        material: hand_material.clone(),
+                        transform: Transform::from_xyz(0.0, 0.0, 0.1),
+                        ..default()
+                    },
+                ));
+
+                parent.spawn((
+                    ClockShortHand,
+                    ColorMesh2dBundle {
+                        mesh: short_hand_mesh.clone().into(),
+                        material: hand_material.clone(),
+                        transform: Transform::from_xyz(0.0, 0.0, 0.2),
+                        ..default()
+                    },
+                ));
+            });
+    }
+
+    let circle_mesh = meshes.add(Circle::new(1.0));
     let red_material = materials.add(Color::srgb(0.8, 0.2, 0.2));
     commands.spawn((
-        Player,
+        Player {
+            position: Point::new(0.0, 0.0),
+            time: 0.0,
+        },
         ColorMesh2dBundle {
             mesh: circle_mesh.into(),
             material: red_material,
@@ -628,12 +700,13 @@ fn setup(
 fn move_player(
     keyboard: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    mut query: Query<&mut Transform, With<Player>>,
+    mut query: Query<(&mut Transform, &mut Player)>,
 ) {
-    let mut transform = query.single_mut();
+    let (mut transform, mut player) = query.single_mut();
 
-    let dt = time.delta_seconds() / SEC_PER_TIME_UNIT;
-    let speed = (PLAYER_SPEED * PX_PER_DIST_UNIT as f64) as f32;
+    let dt_sec = time.delta_seconds();
+    let dt = (dt_sec / SEC_PER_TIME_UNIT) as f64;
+    let speed = PLAYER_SPEED;
 
     let mut dx = 0.0;
     let mut dy = 0.0;
@@ -651,6 +724,41 @@ fn move_player(
         dy -= speed * dt;
     }
 
-    transform.translation.x += dx;
-    transform.translation.y += dy;
+    player.position.x += dx;
+    player.position.y += dy;
+    player.time += dt;
+
+    transform.translation.x = player.position.x as f32 * PX_PER_DIST_UNIT;
+    transform.translation.y = player.position.y as f32 * PX_PER_DIST_UNIT;
+}
+
+fn update_field_clock_hands(
+    player_query: Query<&Player>,
+    field_query: Query<(&FieldElement, &Children)>,
+    mut long_hand_query: Query<&mut Transform, (With<ClockLongHand>, Without<ClockShortHand>)>,
+    mut short_hand_query: Query<&mut Transform, With<ClockShortHand>>,
+) {
+    let player = player_query.single();
+    let player_event = Event::new(player.time, player.position.x, player.position.y);
+
+    for (field_element, children) in field_query.iter() {
+        let event_on_lightcone = field_element
+            .trajectory
+            .interpolate_on_past_lightcone(&player_event);
+        let time = event_on_lightcone.t;
+
+        // Long hand: one rotation per 10 time units
+        let long_angle = (time / 10.0 * std::f64::consts::TAU) as f32;
+        // Short hand: one rotation per 100 time units
+        let short_angle = (time / 100.0 * std::f64::consts::TAU) as f32;
+
+        for &child in children.iter() {
+            if let Ok(mut transform) = long_hand_query.get_mut(child) {
+                transform.rotation = Quat::from_rotation_z(-long_angle);
+            }
+            if let Ok(mut transform) = short_hand_query.get_mut(child) {
+                transform.rotation = Quat::from_rotation_z(-short_angle);
+            }
+        }
+    }
 }
