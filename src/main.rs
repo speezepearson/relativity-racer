@@ -8,6 +8,9 @@ impl Point {
     fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
+    fn to_vec(&self) -> Vector {
+        Vector::<MaybeZero>::new(self.x, self.y)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,6 +44,13 @@ impl Vector<MaybeZero> {
 }
 
 impl<Z> Vector<Z> {
+    fn as_maybezero(&self) -> Vector<MaybeZero> {
+        Vector {
+            dx: self.dx,
+            dy: self.dy,
+            _phantom: std::marker::PhantomData,
+        }
+    }
     fn dot<Z2>(&self, other: &Vector<Z2>) -> f64 {
         self.dx * other.dx + self.dy * other.dy
     }
@@ -83,6 +93,11 @@ impl Vector<Nonzero> {
             _phantom: std::marker::PhantomData,
         }
     }
+    fn parperp(&self, other: &Vector<Nonzero>) -> (Vector, Vector) {
+        let par = *other * (self.dot(other) / other.norm2());
+        let perp = *self - par;
+        (par, perp)
+    }
 }
 
 impl std::ops::Sub<Point> for Point {
@@ -115,10 +130,16 @@ impl<Z, Z2> std::ops::Sub<Vector<Z2>> for Vector<Z> {
         Vector::<MaybeZero>::new(self.dx - other.dx, self.dy - other.dy)
     }
 }
+impl<Z, Z2> std::ops::Add<Vector<Z2>> for Vector<Z> {
+    type Output = Vector<MaybeZero>;
+    fn add(self, other: Vector<Z2>) -> Self::Output {
+        Vector::<MaybeZero>::new(self.dx + other.dx, self.dy + other.dy)
+    }
+}
 impl<Z> std::ops::Mul<f64> for Vector<Z> {
-    type Output = Self;
-    fn mul(self, other: f64) -> Self {
-        Self {
+    type Output = Vector<MaybeZero>;
+    fn mul(self, other: f64) -> Self::Output {
+        Vector {
             dx: self.dx * other,
             dy: self.dy * other,
             _phantom: std::marker::PhantomData,
@@ -127,10 +148,20 @@ impl<Z> std::ops::Mul<f64> for Vector<Z> {
 }
 impl<Z> std::ops::Div<f64> for Vector<Z> {
     type Output = Self;
-    fn div(self, other: f64) -> Self {
+    fn div(self, other: f64) -> Self::Output {
         Self {
             dx: self.dx / other,
             dy: self.dy / other,
+            _phantom: std::marker::PhantomData,
+        }
+    }
+}
+impl<Z> std::ops::Neg for Vector<Z> {
+    type Output = Self;
+    fn neg(self) -> Self::Output {
+        Self {
+            dx: -self.dx,
+            dy: -self.dy,
             _phantom: std::marker::PhantomData,
         }
     }
@@ -201,7 +232,7 @@ impl Interval {
 
 impl std::ops::Add<Interval> for Event {
     type Output = Self;
-    fn add(self, other: Interval) -> Self {
+    fn add(self, other: Interval) -> Self::Output {
         Self {
             t: self.t + other.dt,
             r: self.r + other.dr,
@@ -210,7 +241,7 @@ impl std::ops::Add<Interval> for Event {
 }
 impl std::ops::Sub<Interval> for Event {
     type Output = Self;
-    fn sub(self, other: Interval) -> Self {
+    fn sub(self, other: Interval) -> Self::Output {
         Self {
             t: self.t - other.dt,
             r: self.r - other.dr,
@@ -219,7 +250,7 @@ impl std::ops::Sub<Interval> for Event {
 }
 impl std::ops::Sub<Event> for Event {
     type Output = Interval;
-    fn sub(self, other: Self) -> Interval {
+    fn sub(self, other: Self) -> Self::Output {
         Interval {
             dt: self.t - other.t,
             dr: self.r - other.r,
@@ -228,7 +259,7 @@ impl std::ops::Sub<Event> for Event {
 }
 impl std::ops::Mul<f64> for Interval {
     type Output = Self;
-    fn mul(self, other: f64) -> Self {
+    fn mul(self, other: f64) -> Self::Output {
         Self {
             dt: self.dt * other,
             dr: self.dr * other,
@@ -237,11 +268,57 @@ impl std::ops::Mul<f64> for Interval {
 }
 impl std::ops::Div<f64> for Interval {
     type Output = Self;
-    fn div(self, other: f64) -> Self {
+    fn div(self, other: f64) -> Self::Output {
         Self {
             dt: self.dt / other,
             dr: self.dr / other,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RefFrame {
+    origin: Event,
+    velocity: Vector,
+}
+
+impl RefFrame {
+    fn new(origin: Event, velocity: Vector) -> Self {
+        Self { origin, velocity }
+    }
+
+    fn view(&self, ev: &Event) -> Event {
+        let our_vel = match self.velocity.as_nonzero() {
+            Some(v) => v,
+            None => {
+                return Event {
+                    t: ev.t - self.origin.t,
+                    r: ev.r - self.origin.r.to_vec(),
+                }
+            }
+        };
+        todo!()
+    }
+
+    fn view_vel(&self, v: &Vector) -> Vector {
+        let v = match v.as_nonzero() {
+            Some(v) => v,
+            None => return -self.velocity,
+        };
+        let our_vel = match self.velocity.as_nonzero() {
+            Some(v) => v,
+            None => return v.as_maybezero(),
+        };
+        let (par, perp) = v.parperp(&our_vel);
+
+        // TODO: highly uncertain, write test cases
+        let res_par = (-our_vel + par) / (1.0 + our_vel.dot(&par));
+        let res_perp = perp / self.gamma();
+        res_par + res_perp
+    }
+
+    fn gamma(&self) -> f64 {
+        1.0 / (1.0 - self.velocity.norm2()).sqrt()
     }
 }
 
