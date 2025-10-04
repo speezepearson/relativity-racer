@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 //! Physics and mathematics for special relativity simulation.
 //!
 //! This module contains pure math with no dependencies on the rendering system.
@@ -12,7 +14,7 @@ impl Point {
     pub fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
-    pub fn to_vec(&self) -> Vector {
+    pub fn as_vector(&self) -> Vector {
         Vector::<MaybeZero>::new(self.x, self.y)
     }
 }
