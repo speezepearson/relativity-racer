@@ -562,3 +562,15 @@ mod tests {
         }
     }
 }
+
+pub fn add_velocity(v: &Vector, vrel: &Vector) -> Vector {
+    match (v.as_nonzero(), vrel.as_nonzero()) {
+        (None, None) => Vector::<MaybeZero>::zero(),
+        (Some(v), None) => v.as_maybezero(),
+        (None, Some(vrel)) => vrel.as_maybezero(),
+        (Some(v), Some(vrel)) => {
+            let (vrel_par, vrel_perp) = vrel.parperp(&v);
+            (v + vrel_par) / (1.0 + v.dot(&vrel_par)) + vrel_perp * (1.0 - v.norm2()).sqrt()
+        }
+    }
+}

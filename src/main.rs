@@ -11,7 +11,7 @@ use physics::{Event, Point, Trajectory};
 
 const PX_PER_DIST_UNIT: f32 = 60.0;
 const SEC_PER_TIME_UNIT: f32 = 1.0;
-const PLAYER_SPEED: f64 = 0.7;
+const PLAYER_ACCELERATION: f64 = 0.3;
 
 // ============================================================================
 // Components
@@ -20,6 +20,7 @@ const PLAYER_SPEED: f64 = 0.7;
 #[derive(Component)]
 struct Player {
     position: Point,
+    velocity: physics::Vector,
     time: f64,
 }
 
@@ -131,6 +132,7 @@ fn spawn_player(
     commands.spawn((
         Player {
             position: Point::new(0.0, 0.0),
+            velocity: physics::Vector::zero(),
             time: 0.0,
         },
         ColorMesh2dBundle {
@@ -182,28 +184,39 @@ fn move_player(
     let (mut transform, mut player) = query.single_mut();
 
     let dt_sec = time.delta_seconds();
-    let dt = (dt_sec / SEC_PER_TIME_UNIT) as f64;
-    let speed = PLAYER_SPEED;
+    let mut dt = (dt_sec / SEC_PER_TIME_UNIT) as f64;
 
-    let mut dx = 0.0;
-    let mut dy = 0.0;
+    // Determine acceleration direction
+    let mut accel_x = 0.0;
+    let mut accel_y = 0.0;
 
     if keyboard.pressed(KeyCode::ArrowLeft) {
-        dx -= speed * dt;
+        accel_x -= PLAYER_ACCELERATION;
     }
     if keyboard.pressed(KeyCode::ArrowRight) {
-        dx += speed * dt;
+        accel_x += PLAYER_ACCELERATION;
     }
     if keyboard.pressed(KeyCode::ArrowUp) {
-        dy += speed * dt;
+        accel_y += PLAYER_ACCELERATION;
     }
     if keyboard.pressed(KeyCode::ArrowDown) {
-        dy -= speed * dt;
+        accel_y -= PLAYER_ACCELERATION;
     }
 
-    player.position.x += dx;
-    player.position.y += dy;
-    player.time += dt;
+    // Apply acceleration in small chunks for smooth relativistic effects
+    const MAX_DT_CHUNK: f64 = 0.1;
+    while dt > 0.0 {
+        let dt_chunk = dt.min(MAX_DT_CHUNK);
+
+        let delta_v = physics::Vector::<physics::MaybeZero>::new(accel_x * dt_chunk, accel_y * dt_chunk);
+        player.velocity = physics::add_velocity(&player.velocity, &delta_v);
+
+        player.position.x += player.velocity.dx * dt_chunk;
+        player.position.y += player.velocity.dy * dt_chunk;
+        player.time += dt_chunk;
+
+        dt -= dt_chunk;
+    }
 
     transform.translation.x = player.position.x as f32 * PX_PER_DIST_UNIT;
     transform.translation.y = player.position.y as f32 * PX_PER_DIST_UNIT;
