@@ -276,52 +276,6 @@ impl std::ops::Div<f64> for Interval {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct RefFrame {
-    origin: Event,
-    velocity: Vector,
-}
-
-impl RefFrame {
-    fn new(origin: Event, velocity: Vector) -> Self {
-        Self { origin, velocity }
-    }
-
-    fn view(&self, ev: &Event) -> Event {
-        let our_vel = match self.velocity.as_nonzero() {
-            Some(v) => v,
-            None => {
-                return Event {
-                    t: ev.t - self.origin.t,
-                    r: ev.r - self.origin.r.to_vec(),
-                }
-            }
-        };
-        todo!()
-    }
-
-    fn view_vel(&self, v: &Vector) -> Vector {
-        let v = match v.as_nonzero() {
-            Some(v) => v,
-            None => return -self.velocity,
-        };
-        let our_vel = match self.velocity.as_nonzero() {
-            Some(v) => v,
-            None => return v.as_maybezero(),
-        };
-        let (par, perp) = v.parperp(&our_vel);
-
-        // TODO: highly uncertain, write test cases
-        let res_par = (-our_vel + par) / (1.0 + our_vel.dot(&par));
-        let res_perp = perp / self.gamma();
-        res_par + res_perp
-    }
-
-    fn gamma(&self) -> f64 {
-        1.0 / (1.0 - self.velocity.norm2()).sqrt()
-    }
-}
-
 /// The trajectory of a subluminal object.
 /// It has a nonempty list of snapshots; the object is assumed to have been at rest before the first snapshot,
 /// and moving at constant velocity after the last snapshot and during the intervals between snapshots.
@@ -595,16 +549,39 @@ mod tests {
     }
 }
 
+use bevy::prelude::*;
+
 fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_systems(Startup, setup)
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    commands.spawn(Camera2dBundle::default());
+
     let field = (-10..=10)
         .flat_map(|x| {
             (-10..=10).map(move |y| Trajectory::new(Event::new(0.0, x as f64, y as f64), vec![]))
         })
         .collect::<Vec<_>>();
-    println!(
-        "{:?}",
-        field
-            .iter()
-            .map(|t| t.interpolate_on_past_lightcone(&Event::new(0.0, 0.0, 0.0)))
-    );
+
+    let circle_mesh = meshes.add(Circle::new(1.0));
+    let blue_material = materials.add(Color::srgb(0.2, 0.4, 0.8));
+
+    for trajectory in &field {
+        let pos = trajectory.first().r;
+        commands.spawn(ColorMesh2dBundle {
+            mesh: circle_mesh.clone().into(),
+            material: blue_material.clone(),
+            transform: Transform::from_xyz(pos.x as f32 * 20.0, pos.y as f32 * 20.0, 0.0)
+                .with_scale(Vec3::splat(5.0)),
+            ..default()
+        });
+    }
 }
