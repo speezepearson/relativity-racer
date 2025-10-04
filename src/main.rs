@@ -5,6 +5,8 @@ mod physics;
 use bevy::prelude::*;
 use physics::{Event, Point, Trajectory};
 
+use crate::physics::gamma;
+
 // ============================================================================
 // Constants
 // ============================================================================
@@ -184,7 +186,7 @@ fn move_player(
     let (mut transform, mut player) = query.single_mut();
 
     let dt_sec = time.delta_seconds();
-    let mut dt = (dt_sec / SEC_PER_TIME_UNIT) as f64;
+    let mut dt = (dt_sec / SEC_PER_TIME_UNIT) as f64 * gamma(&player.velocity);
 
     // Determine acceleration direction
     let mut accel_x = 0.0;

@@ -570,7 +570,11 @@ pub fn add_velocity(v: &Vector, vrel: &Vector) -> Vector {
         (None, Some(vrel)) => vrel.as_maybezero(),
         (Some(v), Some(vrel)) => {
             let (vrel_par, vrel_perp) = vrel.parperp(&v);
-            (v + vrel_par) / (1.0 + v.dot(&vrel_par)) + vrel_perp * (1.0 - v.norm2()).sqrt()
+            (v + vrel_par) / (1.0 + v.dot(&vrel_par)) + vrel_perp / gamma(&v)
         }
     }
+}
+
+pub fn gamma<Z>(v: &Vector<Z>) -> f64 {
+    1.0 / (1.0 - v.norm2()).sqrt()
 }
