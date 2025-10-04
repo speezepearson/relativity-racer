@@ -300,17 +300,34 @@ fn update_field_clock_hands(
         clock_transform.translation.y = contracted_pos.y as f32 * PX_PER_DIST_UNIT;
         clock_transform.translation.x = contracted_pos.x as f32 * PX_PER_DIST_UNIT;
 
+        // Apply length contraction scaling to the clock itself
+        // Squash along the velocity direction by rotating, scaling, then counter-rotating children
+        if let Some(v_nonzero) = player.velocity.as_nonzero() {
+            let v_angle = v_nonzero.dy.atan2(v_nonzero.dx) as f32;
+            let scale_factor = 1.0 / player_gamma as f32;
+
+            // Rotate clock to align with velocity, then scale x-axis
+            clock_transform.rotation = Quat::from_rotation_z(v_angle);
+            clock_transform.scale = Vec3::new(scale_factor, 1.0, 1.0);
+        } else {
+            clock_transform.rotation = Quat::IDENTITY;
+            clock_transform.scale = Vec3::ONE;
+        }
+
         // Long hand: one rotation per 10 time units
         let long_angle = (time / 10.0 * std::f64::consts::TAU) as f32;
         // Short hand: one rotation per 100 time units
         let short_angle = (time / 100.0 * std::f64::consts::TAU) as f32;
 
+        // Counter-rotate children to cancel out parent's rotation
+        let counter_rotation = clock_transform.rotation.inverse();
+
         for &child in children.iter() {
             if let Ok(mut transform) = long_hand_query.get_mut(child) {
-                transform.rotation = Quat::from_rotation_z(-long_angle);
+                transform.rotation = counter_rotation * Quat::from_rotation_z(-long_angle);
             }
             if let Ok(mut transform) = short_hand_query.get_mut(child) {
-                transform.rotation = Quat::from_rotation_z(-short_angle);
+                transform.rotation = counter_rotation * Quat::from_rotation_z(-short_angle);
             }
         }
     }
