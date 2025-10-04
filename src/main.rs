@@ -45,7 +45,10 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_systems(Startup, setup)
-        .add_systems(Update, (move_player, update_camera, update_field_clock_hands).chain())
+        .add_systems(
+            Update,
+            (move_player, update_camera, update_field_clock_hands).chain(),
+        )
         .run();
 }
 
@@ -210,7 +213,8 @@ fn move_player(
     while dt > 0.0 {
         let dt_chunk = dt.min(MAX_DT_CHUNK);
 
-        let delta_v = physics::Vector::<physics::MaybeZero>::new(accel_x * dt_chunk, accel_y * dt_chunk);
+        let delta_v =
+            physics::Vector::<physics::MaybeZero>::new(accel_x * dt_chunk, accel_y * dt_chunk);
         player.velocity = physics::add_velocity(&player.velocity, &delta_v);
 
         player.position.x += player.velocity.dx * dt_chunk;
