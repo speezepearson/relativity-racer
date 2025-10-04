@@ -329,17 +329,19 @@ impl Trajectory {
                 (b.r - a.r) / (b.t - a.t)
             }
         };
-        let snap_now = *self.last()
+        let snap_later = *self.last()
             + Interval::new(
-                ev.t - self.last().t,
-                (ev.t - self.last().t) * vf.dx,
-                (ev.t - self.last().t) * vf.dy,
+                ev.t + 1.0 - self.last().t,
+                (ev.t + 1.0 - self.last().t) * vf.dx,
+                (ev.t + 1.0 - self.last().t) * vf.dy,
             );
         let first_snap_slice = [self.snapshot0];
         let events = first_snap_slice
             .iter()
             .chain(self.snapshots.iter())
-            .chain([&snap_now]);
+            .chain([&snap_later]);
+        let events_vec = events.collect::<Vec<_>>();
+        let events = events_vec.iter();
 
         let mut prev: &Event = &snap_long_ago;
         for next in events {
@@ -353,6 +355,13 @@ impl Trajectory {
             }
             prev = next;
         }
+        eprintln!(
+            "Failed to find intersection for ev={}, trajectory at {}",
+            ev, self.snapshot0
+        );
+        eprintln!("  snapshots.len()={}", self.snapshots.len());
+        eprintln!("  snap_long_ago={}", snap_long_ago);
+        eprintln!("  snap_now={}", snap_later);
         panic!("failed to find intersection point, but it *must* exist");
     }
 }
@@ -446,6 +455,13 @@ mod tests {
             let trajectory = Trajectory::new(expected, vec![]);
             let ev = expected + Interval::new(13.0, 13.0, 0.0);
             assert_events_close(trajectory.interpolate_on_past_lightcone(&ev), expected);
+        }
+
+        #[test]
+        fn regression_0() {
+            let trajectory = Trajectory::new(Event::new(0.0, 0.0, 0.0), vec![]);
+            let ev = Event::new(0.83313077688217163, 0.0, 0.0);
+            trajectory.interpolate_on_past_lightcone(&ev);
         }
 
         #[test]
