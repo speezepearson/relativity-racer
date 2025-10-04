@@ -551,10 +551,18 @@ mod tests {
 
 use bevy::prelude::*;
 
+const PX_PER_DIST_UNIT: f32 = 20.0;
+const SEC_PER_TIME_UNIT: f32 = 1.0;
+const PLAYER_SPEED: f64 = 0.7;
+
+#[derive(Component)]
+struct Player;
+
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_systems(Startup, setup)
+        .add_systems(Update, move_player)
         .run();
 }
 
@@ -579,9 +587,54 @@ fn setup(
         commands.spawn(ColorMesh2dBundle {
             mesh: circle_mesh.clone().into(),
             material: blue_material.clone(),
-            transform: Transform::from_xyz(pos.x as f32 * 20.0, pos.y as f32 * 20.0, 0.0)
-                .with_scale(Vec3::splat(5.0)),
+            transform: Transform::from_xyz(
+                pos.x as f32 * PX_PER_DIST_UNIT,
+                pos.y as f32 * PX_PER_DIST_UNIT,
+                0.0,
+            )
+            .with_scale(Vec3::splat(5.0)),
             ..default()
         });
     }
+
+    let red_material = materials.add(Color::srgb(0.8, 0.2, 0.2));
+    commands.spawn((
+        Player,
+        ColorMesh2dBundle {
+            mesh: circle_mesh.into(),
+            material: red_material,
+            transform: Transform::from_xyz(0.0, 0.0, 1.0).with_scale(Vec3::splat(8.0)),
+            ..default()
+        },
+    ));
+}
+
+fn move_player(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut query: Query<&mut Transform, With<Player>>,
+) {
+    let mut transform = query.single_mut();
+
+    let dt = time.delta_seconds() / SEC_PER_TIME_UNIT;
+    let speed = (PLAYER_SPEED * PX_PER_DIST_UNIT as f64) as f32;
+
+    let mut dx = 0.0;
+    let mut dy = 0.0;
+
+    if keyboard.pressed(KeyCode::ArrowLeft) {
+        dx -= speed * dt;
+    }
+    if keyboard.pressed(KeyCode::ArrowRight) {
+        dx += speed * dt;
+    }
+    if keyboard.pressed(KeyCode::ArrowUp) {
+        dy += speed * dt;
+    }
+    if keyboard.pressed(KeyCode::ArrowDown) {
+        dy -= speed * dt;
+    }
+
+    transform.translation.x += dx;
+    transform.translation.y += dy;
 }
