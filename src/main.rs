@@ -3,6 +3,7 @@
 mod physics;
 
 use bevy::prelude::*;
+use bevy::render::camera::ClearColorConfig;
 use physics::{Event, Point, Trajectory};
 
 use crate::physics::gamma;
@@ -43,12 +44,11 @@ struct SpawnedClocks {
     clocks: std::collections::HashSet<(i64, i64)>,
 }
 
-// Resource for shared clock assets to avoid creating new meshes/materials per clock
+// Resource for shared clock assets to avoid creating new meshes per clock
 #[derive(Resource)]
 struct ClockAssets {
     long_hand_mesh: Handle<Mesh>,
     short_hand_mesh: Handle<Mesh>,
-    hand_material: Handle<ColorMaterial>,
 }
 
 #[derive(Component)]
@@ -96,16 +96,18 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    commands.spawn(Camera2dBundle::default());
+    commands.spawn(Camera2dBundle {
+        camera: Camera {
+            clear_color: ClearColorConfig::Custom(Color::BLACK),
+            ..default()
+        },
+        ..default()
+    });
     spawn_player(&mut commands, &mut meshes, &mut materials);
     spawn_debug_ui(&mut commands, &mut meshes, &mut materials);
 }
 
-fn setup_clock_assets(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-) {
+fn setup_clock_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     let long_hand_length = PX_PER_DIST_UNIT / 3.0;
     let short_hand_length = PX_PER_DIST_UNIT / 5.0;
     let hand_width = PX_PER_DIST_UNIT / 30.0;
@@ -113,7 +115,6 @@ fn setup_clock_assets(
     commands.insert_resource(ClockAssets {
         long_hand_mesh: meshes.add(create_hand_mesh(hand_width, long_hand_length)),
         short_hand_mesh: meshes.add(create_hand_mesh(hand_width, short_hand_length)),
-        hand_material: materials.add(Color::srgb(0.9, 0.9, 0.9)),
     });
 }
 
@@ -154,7 +155,13 @@ fn spawn_debug_ui(
         });
 }
 
-fn spawn_clock_at(commands: &mut Commands, clock_assets: &ClockAssets, grid_x: i64, grid_y: i64) {
+fn spawn_clock_at(
+    commands: &mut Commands,
+    clock_assets: &ClockAssets,
+    materials: &mut ResMut<Assets<ColorMaterial>>,
+    grid_x: i64,
+    grid_y: i64,
+) {
     let trajectory = Trajectory::new(Event::new(0.0, grid_x as f64, grid_y as f64), vec![]);
     let pos = trajectory.first().r;
     let clock_pos = Vec3::new(
@@ -162,6 +169,9 @@ fn spawn_clock_at(commands: &mut Commands, clock_assets: &ClockAssets, grid_x: i
         pos.y as f32 * PX_PER_DIST_UNIT,
         0.0,
     );
+
+    // Create individual materials for this clock (will be updated each frame for Doppler shift)
+    let hand_material = materials.add(Color::srgba(0.9, 0.9, 0.9, 1.0));
 
     commands
         .spawn((
@@ -176,7 +186,7 @@ fn spawn_clock_at(commands: &mut Commands, clock_assets: &ClockAssets, grid_x: i
                 ClockLongHand,
                 ColorMesh2dBundle {
                     mesh: clock_assets.long_hand_mesh.clone().into(),
-                    material: clock_assets.hand_material.clone(),
+                    material: hand_material.clone(),
                     transform: Transform::from_xyz(0.0, 0.0, 0.1),
                     ..default()
                 },
@@ -186,7 +196,7 @@ fn spawn_clock_at(commands: &mut Commands, clock_assets: &ClockAssets, grid_x: i
                 ClockShortHand,
                 ColorMesh2dBundle {
                     mesh: clock_assets.short_hand_mesh.clone().into(),
-                    material: clock_assets.hand_material.clone(),
+                    material: hand_material.clone(),
                     transform: Transform::from_xyz(0.0, 0.0, 0.2),
                     ..default()
                 },
@@ -309,6 +319,7 @@ fn update_camera(
 fn spawn_nearby_clocks(
     mut commands: Commands,
     clock_assets: Res<ClockAssets>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
     player_query: Query<&Player>,
     mut spawned_clocks: ResMut<SpawnedClocks>,
 ) {
@@ -352,7 +363,7 @@ fn spawn_nearby_clocks(
             let contracted_distance = contracted_displacement.norm();
 
             if contracted_distance <= CLOCK_SPAWN_DISTANCE {
-                spawn_clock_at(&mut commands, &clock_assets, grid_x, grid_y);
+                spawn_clock_at(&mut commands, &clock_assets, &mut materials, grid_x, grid_y);
                 spawned_clocks.clocks.insert(grid_pos);
             }
         }
@@ -432,7 +443,7 @@ fn update_field_clock_hands(
         (Without<ClockLongHand>, Without<ClockShortHand>),
     >,
     mut long_hand_query: Query<
-        &mut Transform,
+        (&mut Transform, &Handle<ColorMaterial>),
         (
             With<ClockLongHand>,
             Without<ClockShortHand>,
@@ -440,13 +451,14 @@ fn update_field_clock_hands(
         ),
     >,
     mut short_hand_query: Query<
-        &mut Transform,
+        (&mut Transform, &Handle<ColorMaterial>),
         (
             With<ClockShortHand>,
             Without<ClockLongHand>,
             Without<FieldElement>,
         ),
     >,
+    mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
     let player = player_query.single();
     let player_event = Event::new(player.time, player.position.x, player.position.y);
@@ -505,15 +517,52 @@ fn update_field_clock_hands(
         // Short hand: one rotation per 100 time units
         let short_angle = (time / 100.0 * std::f64::consts::TAU) as f32;
 
+        // Calculate Doppler shift color and opacity
+        // S = velocity of clock toward player in player's rest frame
+        let s = if let Some(v_nonzero) = player.velocity.as_nonzero() {
+            let clock_pos = Point::new(field_element.grid_x as f64, field_element.grid_y as f64);
+            let displacement = clock_pos - player.position;
+            if let Some(displacement_nonzero) = displacement.as_nonzero() {
+                let unit_displacement = displacement_nonzero.unit();
+                // Relative velocity of clock in player's frame is -player.velocity
+                v_nonzero.dot(&unit_displacement)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+
+        // Map S to hue: -1=red (0°), 0=green (120°), 1=blue (240°)
+        let hue = if s < 0.0 {
+            // Between red and green: 0° to 120°
+            let t = (s + 1.0).max(0.0); // 0 at s=-1, 1 at s=0
+            t * 120.0
+        } else {
+            // Between green and blue: 120° to 240°
+            let t = s.min(1.0); // 0 at s=0, 1 at s=1
+            120.0 + t * 120.0
+        };
+
+        // Lightness using tanh: clocks behind are dim, clocks in front are bright
+        let lightness = ((1.0 + s.tanh()) / 2.0) as f32;
+        let color = Color::hsl(hue as f32, 1.0, lightness);
+
         // Counter-rotate children to cancel out parent's rotation
         let counter_rotation = clock_transform.rotation.inverse();
 
         for &child in children.iter() {
-            if let Ok(mut transform) = long_hand_query.get_mut(child) {
+            if let Ok((mut transform, material_handle)) = long_hand_query.get_mut(child) {
                 transform.rotation = counter_rotation * Quat::from_rotation_z(-long_angle);
+                if let Some(material) = materials.get_mut(material_handle) {
+                    material.color = color;
+                }
             }
-            if let Ok(mut transform) = short_hand_query.get_mut(child) {
+            if let Ok((mut transform, material_handle)) = short_hand_query.get_mut(child) {
                 transform.rotation = counter_rotation * Quat::from_rotation_z(-short_angle);
+                if let Some(material) = materials.get_mut(material_handle) {
+                    material.color = color;
+                }
             }
         }
     }
