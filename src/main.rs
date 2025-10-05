@@ -117,7 +117,11 @@ fn setup_clock_assets(
     });
 }
 
-fn spawn_debug_ui(commands: &mut Commands, meshes: &mut ResMut<Assets<Mesh>>, materials: &mut ResMut<Assets<ColorMaterial>>) {
+fn spawn_debug_ui(
+    commands: &mut Commands,
+    meshes: &mut ResMut<Assets<Mesh>>,
+    materials: &mut ResMut<Assets<ColorMaterial>>,
+) {
     let box_mesh = meshes.add(Rectangle::new(200.0, 80.0));
     let box_material = materials.add(Color::srgba(0.0, 0.0, 0.0, 0.7));
 
@@ -150,12 +154,7 @@ fn spawn_debug_ui(commands: &mut Commands, meshes: &mut ResMut<Assets<Mesh>>, ma
         });
 }
 
-fn spawn_clock_at(
-    commands: &mut Commands,
-    clock_assets: &ClockAssets,
-    grid_x: i64,
-    grid_y: i64,
-) {
+fn spawn_clock_at(commands: &mut Commands, clock_assets: &ClockAssets, grid_x: i64, grid_y: i64) {
     let trajectory = Trajectory::new(Event::new(0.0, grid_x as f64, grid_y as f64), vec![]);
     let pos = trajectory.first().r;
     let clock_pos = Vec3::new(
