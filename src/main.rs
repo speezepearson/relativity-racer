@@ -46,6 +46,12 @@ struct ClockLongHand;
 #[derive(Component)]
 struct ClockShortHand;
 
+#[derive(Component)]
+struct DebugUI;
+
+#[derive(Component)]
+struct DebugText;
+
 // ============================================================================
 // Main
 // ============================================================================
@@ -63,6 +69,7 @@ fn main() {
                 spawn_nearby_clocks,
                 despawn_distant_clocks,
                 update_field_clock_hands,
+                update_debug_text,
             )
                 .chain(),
         )
@@ -80,6 +87,40 @@ fn setup(
 ) {
     commands.spawn(Camera2dBundle::default());
     spawn_player(&mut commands, &mut meshes, &mut materials);
+    spawn_debug_ui(&mut commands, &mut meshes, &mut materials);
+}
+
+fn spawn_debug_ui(commands: &mut Commands, meshes: &mut ResMut<Assets<Mesh>>, materials: &mut ResMut<Assets<ColorMaterial>>) {
+    let box_mesh = meshes.add(Rectangle::new(200.0, 80.0));
+    let box_material = materials.add(Color::srgba(0.0, 0.0, 0.0, 0.7));
+
+    commands
+        .spawn((
+            DebugUI,
+            ColorMesh2dBundle {
+                mesh: box_mesh.into(),
+                material: box_material,
+                transform: Transform::from_xyz(400.0, 300.0, 99.0),
+                ..default()
+            },
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                DebugText,
+                Text2dBundle {
+                    text: Text::from_section(
+                        "",
+                        TextStyle {
+                            font_size: 20.0,
+                            color: Color::WHITE,
+                            ..default()
+                        },
+                    ),
+                    transform: Transform::from_xyz(0.0, 0.0, 1.0),
+                    ..default()
+                },
+            ));
+        });
 }
 
 fn spawn_clock_at(
@@ -337,6 +378,35 @@ fn despawn_distant_clocks(
                 .clocks
                 .remove(&(field_element.grid_x, field_element.grid_y));
         }
+    }
+}
+
+fn update_debug_text(
+    player_query: Query<&Player>,
+    camera_query: Query<&Transform, With<Camera>>,
+    clock_query: Query<&FieldElement>,
+    mut ui_query: Query<&mut Transform, (With<DebugUI>, Without<Camera>)>,
+    mut text_query: Query<&mut Text, With<DebugText>>,
+) {
+    let player = player_query.single();
+    let camera_transform = camera_query.single();
+    let clock_count = clock_query.iter().count();
+
+    let velocity = player.velocity.norm();
+    let gamma = physics::gamma(&player.velocity);
+
+    // Update parent position to follow camera
+    if let Ok(mut ui_transform) = ui_query.get_single_mut() {
+        ui_transform.translation.x = camera_transform.translation.x + 350.0;
+        ui_transform.translation.y = camera_transform.translation.y + 280.0;
+    }
+
+    // Update text content (child automatically follows parent)
+    if let Ok(mut text) = text_query.get_single_mut() {
+        text.sections[0].value = format!(
+            "Velocity: {:.3}\nGamma: {:.3}\nClocks: {}",
+            velocity, gamma, clock_count
+        );
     }
 }
 
