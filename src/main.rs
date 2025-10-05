@@ -14,6 +14,8 @@ use crate::physics::gamma;
 const PX_PER_DIST_UNIT: f32 = 60.0;
 const SEC_PER_TIME_UNIT: f32 = 1.0;
 const PLAYER_ACCELERATION: f64 = 0.3;
+const CLOCK_SPAWN_DISTANCE: f64 = 15.0; // Spawn clocks within this distance
+const CLOCK_DESPAWN_DISTANCE: f64 = 20.0; // Despawn clocks beyond this distance
 
 // ============================================================================
 // Components
@@ -28,7 +30,14 @@ struct Player {
 
 #[derive(Component)]
 struct FieldElement {
-    trajectory: Trajectory,
+    grid_x: i64,
+    grid_y: i64,
+}
+
+// Resource to track which clocks have been spawned
+#[derive(Resource, Default)]
+struct SpawnedClocks {
+    clocks: std::collections::HashSet<(i64, i64)>,
 }
 
 #[derive(Component)]
@@ -44,10 +53,18 @@ struct ClockShortHand;
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
+        .init_resource::<SpawnedClocks>()
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (move_player, update_camera, update_field_clock_hands).chain(),
+            (
+                move_player,
+                update_camera,
+                spawn_nearby_clocks,
+                despawn_distant_clocks,
+                update_field_clock_hands,
+            )
+                .chain(),
         )
         .run();
 }
@@ -62,21 +79,23 @@ fn setup(
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
     commands.spawn(Camera2dBundle::default());
-
-    spawn_field(&mut commands, &mut meshes, &mut materials);
     spawn_player(&mut commands, &mut meshes, &mut materials);
 }
 
-fn spawn_field(
+fn spawn_clock_at(
     commands: &mut Commands,
     meshes: &mut ResMut<Assets<Mesh>>,
     materials: &mut ResMut<Assets<ColorMaterial>>,
+    grid_x: i64,
+    grid_y: i64,
 ) {
-    let field = (-10..=10)
-        .flat_map(|x| {
-            (-10..=10).map(move |y| Trajectory::new(Event::new(0.0, x as f64, y as f64), vec![]))
-        })
-        .collect::<Vec<_>>();
+    let trajectory = Trajectory::new(Event::new(0.0, grid_x as f64, grid_y as f64), vec![]);
+    let pos = trajectory.first().r;
+    let clock_pos = Vec3::new(
+        pos.x as f32 * PX_PER_DIST_UNIT,
+        pos.y as f32 * PX_PER_DIST_UNIT,
+        0.0,
+    );
 
     let long_hand_length = PX_PER_DIST_UNIT / 3.0;
     let short_hand_length = PX_PER_DIST_UNIT / 5.0;
@@ -86,44 +105,35 @@ fn spawn_field(
     let short_hand_mesh = meshes.add(create_hand_mesh(hand_width, short_hand_length));
     let hand_material = materials.add(Color::srgb(0.9, 0.9, 0.9));
 
-    for trajectory in field {
-        let pos = trajectory.first().r;
-        let clock_pos = Vec3::new(
-            pos.x as f32 * PX_PER_DIST_UNIT,
-            pos.y as f32 * PX_PER_DIST_UNIT,
-            0.0,
-        );
-
-        commands
-            .spawn((
-                FieldElement { trajectory },
-                SpatialBundle {
-                    transform: Transform::from_translation(clock_pos),
+    commands
+        .spawn((
+            FieldElement { grid_x, grid_y },
+            SpatialBundle {
+                transform: Transform::from_translation(clock_pos),
+                ..default()
+            },
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                ClockLongHand,
+                ColorMesh2dBundle {
+                    mesh: long_hand_mesh.clone().into(),
+                    material: hand_material.clone(),
+                    transform: Transform::from_xyz(0.0, 0.0, 0.1),
                     ..default()
                 },
-            ))
-            .with_children(|parent| {
-                parent.spawn((
-                    ClockLongHand,
-                    ColorMesh2dBundle {
-                        mesh: long_hand_mesh.clone().into(),
-                        material: hand_material.clone(),
-                        transform: Transform::from_xyz(0.0, 0.0, 0.1),
-                        ..default()
-                    },
-                ));
+            ));
 
-                parent.spawn((
-                    ClockShortHand,
-                    ColorMesh2dBundle {
-                        mesh: short_hand_mesh.clone().into(),
-                        material: hand_material.clone(),
-                        transform: Transform::from_xyz(0.0, 0.0, 0.2),
-                        ..default()
-                    },
-                ));
-            });
-    }
+            parent.spawn((
+                ClockShortHand,
+                ColorMesh2dBundle {
+                    mesh: short_hand_mesh.clone().into(),
+                    material: hand_material.clone(),
+                    transform: Transform::from_xyz(0.0, 0.0, 0.2),
+                    ..default()
+                },
+            ));
+        });
 }
 
 fn spawn_player(
@@ -239,6 +249,97 @@ fn update_camera(
     camera_transform.translation.y = player_transform.translation.y;
 }
 
+fn spawn_nearby_clocks(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    player_query: Query<&Player>,
+    mut spawned_clocks: ResMut<SpawnedClocks>,
+) {
+    let player = player_query.single();
+    let player_gamma = physics::gamma(&player.velocity);
+
+    // Expand search range to account for length contraction
+    // Objects far away in the rest frame can appear close due to contraction
+    let search_distance = CLOCK_SPAWN_DISTANCE * player_gamma;
+
+    let min_x = (player.position.x - search_distance).floor() as i64;
+    let max_x = (player.position.x + search_distance).ceil() as i64;
+    let min_y = (player.position.y - search_distance).floor() as i64;
+    let max_y = (player.position.y + search_distance).ceil() as i64;
+
+    for grid_x in min_x..=max_x {
+        for grid_y in min_y..=max_y {
+            let grid_pos = (grid_x, grid_y);
+
+            // Check if already spawned
+            if spawned_clocks.clocks.contains(&grid_pos) {
+                continue;
+            }
+
+            // Calculate contracted distance (what the player sees)
+            let displacement = physics::Vector::<physics::MaybeZero>::new(
+                grid_x as f64 - player.position.x,
+                grid_y as f64 - player.position.y,
+            );
+
+            let contracted_displacement =
+                match (displacement.as_nonzero(), player.velocity.as_nonzero()) {
+                    (None, _) => displacement,
+                    (Some(_), None) => displacement,
+                    (Some(displacement), Some(v_nonzero)) => {
+                        let (par, perp) = displacement.parperp(&v_nonzero);
+                        par / player_gamma + perp
+                    }
+                };
+
+            let contracted_distance = contracted_displacement.norm();
+
+            if contracted_distance <= CLOCK_SPAWN_DISTANCE {
+                spawn_clock_at(&mut commands, &mut meshes, &mut materials, grid_x, grid_y);
+                spawned_clocks.clocks.insert(grid_pos);
+            }
+        }
+    }
+}
+
+fn despawn_distant_clocks(
+    mut commands: Commands,
+    player_query: Query<&Player>,
+    clock_query: Query<(Entity, &FieldElement)>,
+    mut spawned_clocks: ResMut<SpawnedClocks>,
+) {
+    let player = player_query.single();
+    let player_gamma = physics::gamma(&player.velocity);
+
+    for (entity, field_element) in clock_query.iter() {
+        // Calculate contracted distance (what the player sees)
+        let displacement = physics::Vector::<physics::MaybeZero>::new(
+            field_element.grid_x as f64 - player.position.x,
+            field_element.grid_y as f64 - player.position.y,
+        );
+
+        let contracted_displacement =
+            match (displacement.as_nonzero(), player.velocity.as_nonzero()) {
+                (None, _) => displacement,
+                (Some(_), None) => displacement,
+                (Some(displacement), Some(v_nonzero)) => {
+                    let (par, perp) = displacement.parperp(&v_nonzero);
+                    par / player_gamma + perp
+                }
+            };
+
+        let contracted_distance = contracted_displacement.norm();
+
+        if contracted_distance > CLOCK_DESPAWN_DISTANCE {
+            commands.entity(entity).despawn_recursive();
+            spawned_clocks
+                .clocks
+                .remove(&(field_element.grid_x, field_element.grid_y));
+        }
+    }
+}
+
 fn update_field_clock_hands(
     player_query: Query<&Player>,
     mut field_query: Query<
@@ -272,9 +373,9 @@ fn update_field_clock_hands(
     // );
 
     for (field_element, children, mut clock_transform) in field_query.iter_mut() {
-        let event_on_lightcone = field_element
-            .trajectory
-            .interpolate_on_past_lightcone(&player_event);
+        let event_on_lightcone =
+            Trajectory::stationary_xy(field_element.grid_x as f64, field_element.grid_y as f64)
+                .interpolate_on_past_lightcone(&player_event);
         let time = event_on_lightcone.t;
 
         // Apply length contraction

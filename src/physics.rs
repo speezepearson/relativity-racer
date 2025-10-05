@@ -292,6 +292,18 @@ pub struct Trajectory {
 }
 
 impl Trajectory {
+    pub fn stationary(snapshot0: Event) -> Self {
+        Self {
+            snapshot0,
+            snapshots: vec![],
+        }
+    }
+    pub fn stationary_xy(x: f64, y: f64) -> Self {
+        Self {
+            snapshot0: Event::new(0.0, x, y),
+            snapshots: vec![],
+        }
+    }
     pub fn new(snapshot0: Event, snapshots: Vec<Event>) -> Self {
         Self {
             snapshot0,
