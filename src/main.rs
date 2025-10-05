@@ -14,8 +14,11 @@ use crate::physics::gamma;
 const PX_PER_DIST_UNIT: f32 = 60.0;
 const SEC_PER_TIME_UNIT: f32 = 1.0;
 const PLAYER_ACCELERATION: f64 = 0.3;
+const MAX_DT_CHUNK: f64 = 0.1; // Max time step for smooth relativistic integration
 const CLOCK_SPAWN_DISTANCE: f64 = 15.0; // Spawn clocks within this distance
 const CLOCK_DESPAWN_DISTANCE: f64 = 20.0; // Despawn clocks beyond this distance
+const DEBUG_UI_OFFSET_X: f32 = 350.0; // Debug UI horizontal offset from camera center
+const DEBUG_UI_OFFSET_Y: f32 = 280.0; // Debug UI vertical offset from camera center
 
 // ============================================================================
 // Components
@@ -40,6 +43,14 @@ struct SpawnedClocks {
     clocks: std::collections::HashSet<(i64, i64)>,
 }
 
+// Resource for shared clock assets to avoid creating new meshes/materials per clock
+#[derive(Resource)]
+struct ClockAssets {
+    long_hand_mesh: Handle<Mesh>,
+    short_hand_mesh: Handle<Mesh>,
+    hand_material: Handle<ColorMaterial>,
+}
+
 #[derive(Component)]
 struct ClockLongHand;
 
@@ -60,7 +71,7 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .init_resource::<SpawnedClocks>()
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, setup_clock_assets).chain())
         .add_systems(
             Update,
             (
@@ -90,6 +101,22 @@ fn setup(
     spawn_debug_ui(&mut commands, &mut meshes, &mut materials);
 }
 
+fn setup_clock_assets(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    let long_hand_length = PX_PER_DIST_UNIT / 3.0;
+    let short_hand_length = PX_PER_DIST_UNIT / 5.0;
+    let hand_width = PX_PER_DIST_UNIT / 30.0;
+
+    commands.insert_resource(ClockAssets {
+        long_hand_mesh: meshes.add(create_hand_mesh(hand_width, long_hand_length)),
+        short_hand_mesh: meshes.add(create_hand_mesh(hand_width, short_hand_length)),
+        hand_material: materials.add(Color::srgb(0.9, 0.9, 0.9)),
+    });
+}
+
 fn spawn_debug_ui(commands: &mut Commands, meshes: &mut ResMut<Assets<Mesh>>, materials: &mut ResMut<Assets<ColorMaterial>>) {
     let box_mesh = meshes.add(Rectangle::new(200.0, 80.0));
     let box_material = materials.add(Color::srgba(0.0, 0.0, 0.0, 0.7));
@@ -100,7 +127,7 @@ fn spawn_debug_ui(commands: &mut Commands, meshes: &mut ResMut<Assets<Mesh>>, ma
             ColorMesh2dBundle {
                 mesh: box_mesh.into(),
                 material: box_material,
-                transform: Transform::from_xyz(400.0, 300.0, 99.0),
+                transform: Transform::from_xyz(DEBUG_UI_OFFSET_X, DEBUG_UI_OFFSET_Y, 99.0),
                 ..default()
             },
         ))
@@ -125,8 +152,7 @@ fn spawn_debug_ui(commands: &mut Commands, meshes: &mut ResMut<Assets<Mesh>>, ma
 
 fn spawn_clock_at(
     commands: &mut Commands,
-    meshes: &mut ResMut<Assets<Mesh>>,
-    materials: &mut ResMut<Assets<ColorMaterial>>,
+    clock_assets: &ClockAssets,
     grid_x: i64,
     grid_y: i64,
 ) {
@@ -137,14 +163,6 @@ fn spawn_clock_at(
         pos.y as f32 * PX_PER_DIST_UNIT,
         0.0,
     );
-
-    let long_hand_length = PX_PER_DIST_UNIT / 3.0;
-    let short_hand_length = PX_PER_DIST_UNIT / 5.0;
-    let hand_width = PX_PER_DIST_UNIT / 30.0;
-
-    let long_hand_mesh = meshes.add(create_hand_mesh(hand_width, long_hand_length));
-    let short_hand_mesh = meshes.add(create_hand_mesh(hand_width, short_hand_length));
-    let hand_material = materials.add(Color::srgb(0.9, 0.9, 0.9));
 
     commands
         .spawn((
@@ -158,8 +176,8 @@ fn spawn_clock_at(
             parent.spawn((
                 ClockLongHand,
                 ColorMesh2dBundle {
-                    mesh: long_hand_mesh.clone().into(),
-                    material: hand_material.clone(),
+                    mesh: clock_assets.long_hand_mesh.clone().into(),
+                    material: clock_assets.hand_material.clone(),
                     transform: Transform::from_xyz(0.0, 0.0, 0.1),
                     ..default()
                 },
@@ -168,8 +186,8 @@ fn spawn_clock_at(
             parent.spawn((
                 ClockShortHand,
                 ColorMesh2dBundle {
-                    mesh: short_hand_mesh.clone().into(),
-                    material: hand_material.clone(),
+                    mesh: clock_assets.short_hand_mesh.clone().into(),
+                    material: clock_assets.hand_material.clone(),
                     transform: Transform::from_xyz(0.0, 0.0, 0.2),
                     ..default()
                 },
@@ -260,7 +278,6 @@ fn move_player(
     }
 
     // Apply acceleration in small chunks for smooth relativistic effects
-    const MAX_DT_CHUNK: f64 = 0.1;
     while dt > 0.0 {
         let dt_chunk = dt.min(MAX_DT_CHUNK);
 
@@ -292,8 +309,7 @@ fn update_camera(
 
 fn spawn_nearby_clocks(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
+    clock_assets: Res<ClockAssets>,
     player_query: Query<&Player>,
     mut spawned_clocks: ResMut<SpawnedClocks>,
 ) {
@@ -337,7 +353,7 @@ fn spawn_nearby_clocks(
             let contracted_distance = contracted_displacement.norm();
 
             if contracted_distance <= CLOCK_SPAWN_DISTANCE {
-                spawn_clock_at(&mut commands, &mut meshes, &mut materials, grid_x, grid_y);
+                spawn_clock_at(&mut commands, &clock_assets, grid_x, grid_y);
                 spawned_clocks.clocks.insert(grid_pos);
             }
         }
@@ -397,8 +413,8 @@ fn update_debug_text(
 
     // Update parent position to follow camera
     if let Ok(mut ui_transform) = ui_query.get_single_mut() {
-        ui_transform.translation.x = camera_transform.translation.x + 350.0;
-        ui_transform.translation.y = camera_transform.translation.y + 280.0;
+        ui_transform.translation.x = camera_transform.translation.x + DEBUG_UI_OFFSET_X;
+        ui_transform.translation.y = camera_transform.translation.y + DEBUG_UI_OFFSET_Y;
     }
 
     // Update text content (child automatically follows parent)
